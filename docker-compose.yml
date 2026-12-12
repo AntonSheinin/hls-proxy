@@ -1,0 +1,32 @@
+name: hls-proxy
+
+services:
+  hls-proxy:
+    build: .
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    cpus: 0.5
+    mem_limit: 192m
+    volumes:
+      - type: bind
+        source: ./config
+        target: /config
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      - nimble
+    logging:
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+networks:
+  nimble:
+    external: true
+    name: nimble-pilot_pilot
