@@ -1,11 +1,10 @@
-"""Select and rewrite HLS playlists without exposing upstream URLs."""
+"""Select an HLS rendition and resolve its upstream URLs."""
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
 import re
 from urllib.parse import urljoin
 
-from upstream import SourceError
+from upstream import SourceError, validate_url
 
 ATTR = re.compile(r'(?:^|,)([A-Z0-9-]+)=("[^"]*"|[^,]*)')
 URI_ATTR = re.compile(r'([:,](?:[A-Z0-9-]+-)?URI=)"([^"]*)"')
@@ -20,11 +19,7 @@ def attributes(line):
 class Variant:
     index: int
     uri: str
-    attrs: dict
-
-    @property
-    def is_audio_only(self):
-        return audio_only(self.attrs)
+    attrs: dict[str, str]
 
 
 def audio_only(attrs):
@@ -45,7 +40,7 @@ def best_variant(lines):
         variant = Variant(index, uri, attributes(line))
         resolution = re.fullmatch(r"([1-9][0-9]*)x([1-9][0-9]*)", variant.attrs.get("RESOLUTION", ""))
         if resolution is None:
-            unresolved |= not variant.is_audio_only
+            unresolved |= not audio_only(variant.attrs)
             continue
         width, height = map(int, resolution.groups())
         bitrate = variant.attrs.get("BANDWIDTH", "")
@@ -72,90 +67,18 @@ def belongs_to_variant(rendition, variant):
     )
 
 
-def media_segments(lines, base):
-    sequence = 0
-    timestamp = None
-    duration = None
-    range_tag = None
-    previous_range = None
-    discontinuity = 0
-    segments = {}
-    ranges = {}
-    for index, line in enumerate(lines):
-        try:
-            if line.startswith("#EXT-X-MEDIA-SEQUENCE:"):
-                sequence = int(line.partition(":")[2])
-            elif line.startswith("#EXT-X-DISCONTINUITY-SEQUENCE:"):
-                discontinuity = int(line.partition(":")[2])
-            elif line == "#EXT-X-DISCONTINUITY":
-                discontinuity += 1
-                timestamp = None
-            elif line.startswith("#EXT-X-PROGRAM-DATE-TIME:"):
-                timestamp = datetime.fromisoformat(line.partition(":")[2].replace("Z", "+00:00"))
-                if timestamp.tzinfo is None:
-                    timestamp = None
-            elif line.startswith("#EXT-X-BYTERANGE:"):
-                range_tag = index, line.partition(":")[2]
-            elif line.startswith("#EXTINF:"):
-                duration = timedelta(seconds=float(line.partition(":")[2].split(",")[0]))
-            elif line and not line.startswith("#") and duration is not None:
-                url = urljoin(base, line.strip())
-                byte_range = ""
-                if range_tag is not None:
-                    range_index, value = range_tag
-                    length_str, separator, offset_str = value.partition("@")
-                    length = int(length_str)
-                    if length <= 0:
-                        raise ValueError
-                    if separator:
-                        offset = int(offset_str)
-                    elif previous_range is not None and previous_range[0] == url:
-                        offset = previous_range[1]
-                    else:
-                        raise ValueError
-                    if offset < 0:
-                        raise ValueError
-                    byte_range = f"{length}@{offset}"
-                    ranges[range_index] = f"#EXT-X-BYTERANGE:{byte_range}"
-                    previous_range = url, offset + length
-                else:
-                    previous_range = None
-                fingerprint = (timestamp, duration, discontinuity, byte_range)
-                segments[index] = (sequence, url, fingerprint)
-                sequence += 1
-                if timestamp is not None:
-                    timestamp += duration
-                duration, range_tag = None, None
-        except (ValueError, OverflowError) as exc:
-            raise SourceError("Malformed HLS segment metadata") from exc
-    return segments, ranges
+def absolute_links(lines, base, allowed_hosts):
+    """Rebase HLS links against the final URL after redirects."""
+    origin = validate_url(base, allowed_hosts)
 
+    def absolute(uri):
+        return str(validate_url(urljoin(base, uri), allowed_hosts, origin))
 
-def rewrite(lines, base, register, segment_keys):
-    """Replace all HLS URI fields and URI lines, resolving against the final URL."""
-    output = []
-    variant_next = False
-    for index, line in enumerate(lines):
-        if not line.strip():
-            continue
-        if not line.startswith("#"):
-            key = ("variant", variant_next) if variant_next else segment_keys.get(index)
-            output.append(register(urljoin(base, line.strip()), "playlist" if variant_next else "media", key))
-            variant_next = False
-        else:
-            is_playlist = line.startswith(("#EXT-X-MEDIA:", "#EXT-X-I-FRAME-STREAM-INF:",
-                                           "#EXT-X-RENDITION-REPORT:", "#EXT-X-IMAGE-STREAM-INF:"))
-            playlist_key = None
-            if line.startswith(("#EXT-X-MEDIA:", "#EXT-X-I-FRAME-STREAM-INF:", "#EXT-X-IMAGE-STREAM-INF:")):
-                details = tuple(sorted((key, value) for key, value in attributes(line).items() if key != "URI"))
-                playlist_key = (line.partition(":")[0], details)
-            line = URI_ATTR.sub(
-                lambda match: f'{match[1]}"{register(urljoin(base, match[2]), "playlist" if is_playlist else "media", playlist_key)}"',
-                line,
-            )
-            if re.search(r'https?://', line, re.IGNORECASE):
-                raise SourceError("Unsupported absolute URL in playlist metadata")
-            output.append(line)
-            if line.startswith("#EXT-X-STREAM-INF:"):
-                variant_next = tuple(sorted(attributes(line).items()))
-    return "\n".join(output) + "\n"
+    result = []
+    for line in lines:
+        if line.startswith("#"):
+            line = URI_ATTR.sub(lambda match: f'{match[1]}"{absolute(match[2])}"', line)
+        elif line:
+            line = absolute(line)
+        result.append(line)
+    return "\n".join(result) + "\n"

@@ -54,11 +54,11 @@ class Upstream:
     def __init__(self, session):
         self.session = session
 
-    async def get(self, raw_url, hosts, headers=None):
+    async def _get(self, raw_url, hosts):
         url = validate_url(raw_url, hosts)
         try:
             for _ in range(6):
-                response = await self.session.get(url, headers=headers, allow_redirects=False)
+                response = await self.session.get(url, allow_redirects=False)
                 if response.status not in {301, 302, 303, 307, 308}:
                     return response
                 response.release()
@@ -71,7 +71,7 @@ class Upstream:
         raise SourceError("Invalid upstream redirect chain")
 
     async def playlist(self, url, hosts):
-        response = await self.get(url, hosts)
+        response = await self._get(url, hosts)
         async with response:
             if response.status != 200:
                 raise SourceError(f"Playlist returned HTTP {response.status}")

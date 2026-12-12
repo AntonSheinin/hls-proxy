@@ -1,4 +1,3 @@
 __pycache__/
 .venv/
-config/*
-!config/.gitkeep
+/channels.yaml

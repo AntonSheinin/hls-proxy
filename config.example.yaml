@@ -1,5 +1,0 @@
-channels:
-  channel-7724:
-    source_url: "https://provider.example/api/7724/index.m3u8?key=YOUR_KEY"
-    allowed_hosts:
-      - "*.cdn.example"

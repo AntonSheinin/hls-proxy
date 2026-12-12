@@ -14,7 +14,7 @@ services:
     mem_limit: 192m
     volumes:
       - type: bind
-        source: ./config
+        source: .
         target: /config
         read_only: true
         bind:
