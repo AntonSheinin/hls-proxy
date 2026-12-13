@@ -135,6 +135,15 @@ class ResolverTests(unittest.IsolatedAsyncioTestCase):
             path = Path(directory) / "channels.yaml"
             path.write_text('channels:\n  first:\n    source_url: "https://provider.example/index.m3u8"\n')
             self.assertEqual(read_config(path)["first"].hosts, {"provider.example"})
+            path.write_text('channels:\n  first:\n    source_url: "https://restream.pw/index.m3u8"\n')
+            hosts = read_config(path)["first"].hosts
+            self.assertEqual(hosts, {"restream.pw", "*.beetv.kz"})
+            validate_url("https://edge05-alm.beetv.kz/video.m3u8", hosts)
+            with self.assertRaises(SourceError):
+                validate_url("https://edge05-alm.beetv.kz/video.m3u8", {"provider.example"})
+            path.write_text('channels:\n  first:\n    source_url: "https://restream.pw/index.m3u8"\n    allowed_hosts: []\n')
+            with self.assertRaisesRegex(ValueError, "Invalid channel configuration"):
+                read_config(path)
             path.write_text('channels:\n  first: {}\n  first: {}\n')
             with self.assertRaisesRegex(ValueError, "Duplicate configuration key"):
                 read_config(path)

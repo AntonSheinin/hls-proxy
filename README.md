@@ -17,11 +17,9 @@ Create `channels.yaml` in the project root with a stable ID and the original sou
 channels:
   channel-7724:
     source_url: "https://provider.example/live/index.m3u8"
-    allowed_hosts:
-      - "*.cdn.example"
 ```
 
-The source hostname is allowed automatically. Add trusted CDN, redirect, and media hosts to the channel's `allowed_hosts`. The resolver checks playlist links against those hosts and blocks private addresses and HTTPS downgrades on its own requests. Nimble makes the downstream media requests.
+The resolver trusts the source hostname. For a `restream.pw` source it also trusts the rotating BeeTV CDN subdomains under `beetv.kz`. Playlist links and redirects must use these trusted hosts. The resolver blocks private addresses and HTTPS downgrades on its own requests. Nimble makes the downstream media requests.
 
 The real config is excluded from Git and the Docker build context. Compose mounts the project directory read-only at `/config` so it can see atomic replacements of `channels.yaml`. On Linux, give the container's `hls-proxy` user and group (UID and GID `10001`) read access to the file and traversal access to the project directory. An explicit HTTP source sends its first request in cleartext. Use an HTTPS source when the provider supports it throughout.
 
@@ -42,7 +40,7 @@ The resolver preserves upstream timing and sequence tags. The live pilot should 
 
 ### Upgrade an existing installation
 
-Before starting the updated Compose service, copy the existing `config/channels.yaml` to `channels.yaml` alongside `docker-compose.yml` and confirm the container can read it. Channel IDs and Nimble input URLs carry over to the updated service.
+Remove `allowed_hosts` from each channel in `channels.yaml` when deploying this version. Channel IDs and Nimble input URLs carry over. Verify that every configured source's redirects and media links use the trusted hosts before switching.
 
 ## Local tests
 

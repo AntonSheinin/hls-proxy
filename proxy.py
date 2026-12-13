@@ -23,7 +23,8 @@ MASTER_TTL = 60
 RETRY_DELAY = 3
 PLAYLIST_HEADERS = {"Cache-Control": "no-store"}
 CHANNEL_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
-HOST = re.compile(r"(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+\Z")
+# This source rotates BeeTV edge hostnames while keeping its playlist URL.
+SOURCE_CDN_HOSTS = {"restream.pw": frozenset({"*.beetv.kz"})}
 
 
 @dataclass(frozen=True)
@@ -61,16 +62,15 @@ def read_config(path):
     for name, entry in channels.items():
         if not isinstance(name, str) or CHANNEL_ID.fullmatch(name) is None:
             raise ValueError("Invalid channel ID")
-        if not isinstance(entry, Mapping) or not set(entry) <= {"source_url", "allowed_hosts"}:
+        if not isinstance(entry, Mapping) or set(entry) != {"source_url"}:
             raise ValueError("Invalid channel configuration")
         url = entry.get("source_url")
-        hosts = entry.get("allowed_hosts", [])
-        if not isinstance(url, str) or not isinstance(hosts, list) or not all(
-            isinstance(host, str) and HOST.fullmatch(host) for host in hosts
-        ):
+        if not isinstance(url, str):
             raise ValueError("Invalid upstream configuration")
         origin = validate_url(url, ())
-        result[name] = ChannelConfig(url, frozenset([origin.raw_host.lower(), *hosts]))
+        source_host = origin.raw_host.lower()
+        hosts = {source_host} | SOURCE_CDN_HOSTS.get(source_host, set())
+        result[name] = ChannelConfig(url, frozenset(hosts))
     return result
 
 
